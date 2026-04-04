@@ -3,12 +3,26 @@ package shell
 import (
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/abiosoft/ishell"
 	"github.com/juruen/rmapi/model"
-	flag "github.com/ogier/pflag"
+	"github.com/ogier/pflag"
 )
+
+func filterNodes(in []*model.Node, options LsOptions) []*model.Node {
+	var filtered []*model.Node
+	if options.ShowTemplates {
+		filtered = in
+	}
+	if !options.ShowTemplates {
+		for _, node := range in {
+			if node.Document.Type != model.TemplateType {
+				filtered = append(filtered, node)
+			}
+		}
+	}
+	return filtered
+}
 
 func sortNodes(in []*model.Node, options LsOptions) []*model.Node {
 	sort.SliceStable(in, func(i, j int) bool {
@@ -40,7 +54,7 @@ func sortNodes(in []*model.Node, options LsOptions) []*model.Node {
 }
 
 func displayNode(c *ishell.Context, e *model.Node, d LsOptions) {
-	if !d.Compact {
+	if !(d.Compact || d.Long) {
 		eType := "d"
 		if e.IsFile() {
 			eType = "f"
@@ -55,37 +69,40 @@ func displayNode(c *ishell.Context, e *model.Node, d LsOptions) {
 	}
 	if d.Long {
 		t, _ := e.LastModified()
-		c.Printf("%s %s%s\n", t.Local().Format(time.RFC3339), e.Name(), isFolder)
+		stamp := t.Local().Format("Jan _2 2006  15:04")
+		c.Printf("%s  %s%s\n", stamp, e.Name(), isFolder)
 		return
 	}
 	c.Printf("%s%s\n", e.Name(), isFolder)
 }
 
 type LsOptions struct {
-	Long     bool
-	Compact  bool
-	Reverse  bool
-	DirFirst bool
-	ByTime   bool
+	Long          bool
+	Compact       bool
+	Reverse       bool
+	DirFirst      bool
+	ByTime        bool
+	ShowTemplates bool
 }
 
 func lsCmd(ctx *ShellCtxt) *ishell.Cmd {
+	longHelp := `Usage: ls [options] [path]`
+
 	return &ishell.Cmd{
 		Name:      "ls",
 		Help:      "list directory",
 		Completer: createEntryCompleter(ctx),
+		LongHelp:  longHelp,
 		Func: func(c *ishell.Context) {
-			flagSet := flag.NewFlagSet("ls", flag.ContinueOnError)
+			flagSet := pflag.NewFlagSet("ls", pflag.ContinueOnError)
 			d := LsOptions{}
 			flagSet.BoolVarP(&d.Compact, "compact", "c", false, "compact format")
 			flagSet.BoolVarP(&d.Long, "long", "l", false, "long format")
 			flagSet.BoolVarP(&d.Reverse, "reverse", "r", false, "reverse sort")
 			flagSet.BoolVarP(&d.DirFirst, "group-directories", "d", false, "group directories")
 			flagSet.BoolVarP(&d.ByTime, "time", "t", false, "sort by time")
-			if err := flagSet.Parse(c.Args); err != nil {
-				if err != flag.ErrHelp {
-					c.Err(err)
-				}
+			flagSet.BoolVarP(&d.ShowTemplates, "show-templates", "s", false, "don't hide template files")
+			if !processFlagSet(flagSet, longHelp, c.Args, c) {
 				return
 			}
 			argRest := flagSet.Args()
@@ -104,10 +121,16 @@ func lsCmd(ctx *ShellCtxt) *ishell.Cmd {
 				}
 			}
 
-			sorted := sortNodes(nodes, d)
+			sorted := sortNodes(filterNodes(nodes, d), d)
 
-			for _, e := range sorted {
-				displayNode(c, e, d)
+			if ctx.JSONOutput {
+				if err := displayNodesJSON(c, sorted); err != nil {
+					c.Err(err)
+				}
+			} else {
+				for _, e := range sorted {
+					displayNode(c, e, d)
+				}
 			}
 		},
 	}

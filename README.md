@@ -44,3 +44,6 @@ go install
 
   Defaults to a directory `rmapi` inside the user's cache directory (e.g
   `$HOME/.cache/rmapi`).
+
+- `RMAPI_FORCE_SCHEMA_VERSION`: force a specific schema version (3 or 4) for the root index,
+  overriding server detection

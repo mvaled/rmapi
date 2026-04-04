@@ -3,6 +3,7 @@ package model
 const (
 	DirectoryType = "CollectionType"
 	DocumentType  = "DocumentType"
+	TemplateType  = "TemplateType"
 )
 
 type Document struct {
@@ -12,7 +13,9 @@ type Document struct {
 	ModifiedClient string
 	Type           string
 	CurrentPage    int
+	Starred        bool
 	Parent         string
+	Tags           []string
 }
 
 type BlobRootStorageRequest struct {
