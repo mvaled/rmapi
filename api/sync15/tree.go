@@ -188,6 +188,18 @@ func hashIndex(r io.Reader) (string, error) {
 	return hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
+// sortDocs restores the canonical order of the documents: the cloud validates
+// that root index entries are sorted by document ID and rejects unsorted
+// uploads with 400 {"message":"invalid root schema"} (ddvk/rmapi#75, #76 —
+// 2026-08-17).
+//
+// Every mutator of t.Docs calls this, so IndexReader() can serialize without
+// touching the tree and the hash Rehash() derives from the emitted body stays
+// consistent by construction.
+func (t *HashTree) sortDocs() {
+	sort.Slice(t.Docs, func(i, j int) bool { return t.Docs[i].DocumentID < t.Docs[j].DocumentID })
+}
+
 func (t *HashTree) IndexReader() (io.Reader, error) {
 	var w bytes.Buffer
 
@@ -196,17 +208,6 @@ func (t *HashTree) IndexReader() (io.Reader, error) {
 	// v3-format root docSchema uploads even when the v3 HashEntries hash
 	// matches the body.
 	schemaVersion := writeSchemaVersion()
-
-	// Canonical order: the cloud validates that root index entries are sorted
-	// by document ID and rejects unsorted uploads with
-	// 400 {"message":"invalid root schema"} (ddvk/rmapi#75, #76 — 2026-08-17).
-	//
-	// Mirror() sorts, but two mutators break that order and only call Rehash():
-	// Add() appends, and Remove() swaps the last element into the removed slot.
-	// Sorting here — the single serialization point — keeps the emitted body and
-	// the hash Rehash() derives from it consistent by construction. In-place and
-	// idempotent, matching how HashEntries() canonicalizes at the doc level.
-	sort.Slice(t.Docs, func(i, j int) bool { return t.Docs[i].DocumentID < t.Docs[j].DocumentID })
 
 	w.WriteString(schemaVersion)
 	w.WriteString("\n")
@@ -258,6 +259,7 @@ func (t *HashTree) Remove(id string) error {
 		length := len(t.Docs) - 1
 		t.Docs[docIndex] = t.Docs[length]
 		t.Docs = t.Docs[:length]
+		t.sortDocs()
 
 		t.Rehash()
 		return nil
@@ -373,8 +375,8 @@ EXIT:
 	if err != nil {
 		return fmt.Errorf("was not ok: %v", err)
 	}
-	sort.Slice(head, func(i, j int) bool { return head[i].DocumentID < head[j].DocumentID })
 	t.Docs = head
+	t.sortDocs()
 	t.Generation = gen
 	t.Hash = rootHash
 	return nil
@@ -419,6 +421,7 @@ func BuildTree(provider RemoteStorage) (*HashTree, error) {
 			return nil, fmt.Errorf("failed to parse index for %s: %w", e.DocumentID, err)
 		}
 		doc.Files = items
+		doc.sortFiles()
 		for _, i := range items {
 			doc.ReadMetadata(i, provider)
 		}
@@ -429,6 +432,7 @@ func BuildTree(provider RemoteStorage) (*HashTree, error) {
 
 		tree.Docs = append(tree.Docs, doc)
 	}
+	tree.sortDocs()
 
 	return &tree, nil
 

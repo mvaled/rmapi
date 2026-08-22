@@ -107,8 +107,19 @@ func (d *BlobDoc) totalSize() int64 {
 	return size
 }
 
+// sortFiles restores the canonical order of the files, the same requirement the
+// root index has (see HashTree.sortDocs): the cloud rejects unsorted indexes.
+//
+// Every mutator of d.Files calls this, so IndexReaderWithSchema() can serialize
+// without touching the document. Sorting before Rehash() is what keeps the
+// uploaded index and the hash derived from it identical.
+func (d *BlobDoc) sortFiles() {
+	sort.Slice(d.Files, func(i, j int) bool { return d.Files[i].DocumentID < d.Files[j].DocumentID })
+}
+
 func (d *BlobDoc) AddFile(e *Entry) error {
 	d.Files = append(d.Files, e)
+	d.sortFiles()
 	// Rehash() refreshes d.Size from the files.
 	return d.Rehash()
 }
@@ -118,6 +129,7 @@ func (t *HashTree) Add(d *BlobDoc) error {
 		return errors.New("no files")
 	}
 	t.Docs = append(t.Docs, d)
+	t.sortDocs()
 	return t.Rehash()
 }
 
@@ -133,14 +145,6 @@ func (d *BlobDoc) IndexReaderWithSchema(schema string) (io.Reader, error) {
 	if schema == "" {
 		schema = writeSchemaVersion()
 	}
-
-	// Same canonical-order requirement as the root index (see
-	// HashTree.IndexReader). Normally d.Files is already sorted, because
-	// Rehash() -> HashEntries() sorts in place — but AddFile() appends and not
-	// every write path is guaranteed to have rehashed first. Sorting here makes
-	// the emitted body canonical regardless of how we got here; it is in-place
-	// and idempotent, so it cannot disagree with HashEntries' ordering.
-	sort.Slice(d.Files, func(i, j int) bool { return d.Files[i].DocumentID < d.Files[j].DocumentID })
 
 	var w bytes.Buffer
 	w.WriteString(schema)
@@ -298,8 +302,8 @@ func (d *BlobDoc) Mirror(e *Entry, r RemoteStorage) error {
 			head = append(head, newEntry)
 		}
 	}
-	sort.Slice(head, func(i, j int) bool { return head[i].DocumentID < head[j].DocumentID })
 	d.Files = head
+	d.sortFiles()
 	return nil
 
 }

@@ -269,6 +269,70 @@ func TestRootIndexSortedAfterRemove(t *testing.T) {
 	}
 }
 
+// TestDocIndexSortedAfterAddFile is the document-level counterpart of
+// TestRootIndexIsSortedByDocumentID: AddFile() appends, so a document whose
+// files were added out of order must still serialize sorted, and its hash must
+// be the sha256 of that emitted body.
+func TestDocIndexSortedAfterAddFile(t *testing.T) {
+	doc := &BlobDoc{Entry: Entry{DocumentID: "someid"}}
+	for _, name := range []string{"someid.pagedata", "someid.content", "someid.metadata"} {
+		if err := doc.AddFile(&Entry{Hash: "h-" + name, DocumentID: name, Size: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	reader, err := doc.IndexReader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	expected := `4
+0:someid:3:3
+h-someid.content:0:someid.content:0:1
+h-someid.metadata:0:someid.metadata:0:1
+h-someid.pagedata:0:someid.pagedata:0:1
+`
+	if string(body) != expected {
+		t.Errorf("doc index = %s; want %s", string(body), expected)
+	}
+
+	h := sha256.Sum256(body)
+	if doc.Hash != hex.EncodeToString(h[:]) {
+		t.Errorf("doc hash = %s; want sha256(IndexReader) = %s", doc.Hash, hex.EncodeToString(h[:]))
+	}
+}
+
+// TestIndexReadersDoNotSort pins the contract that came with moving the sorting
+// into the mutators: serializing is pure, so an order broken by writing to
+// t.Docs or d.Files directly survives into the body. Anything that mutates them
+// owes a sortDocs()/sortFiles() call.
+func TestIndexReadersDoNotSort(t *testing.T) {
+	doc := &BlobDoc{Entry: Entry{Hash: "h", DocumentID: "bbb"}}
+	doc.Files = []*Entry{
+		{Hash: "h-b", DocumentID: "bbb.metadata", Size: 1},
+		{Hash: "h-a", DocumentID: "aaa.metadata", Size: 1},
+	}
+	if _, err := doc.IndexReader(); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Files[0].DocumentID != "bbb.metadata" {
+		t.Errorf("IndexReader reordered d.Files: %s first", doc.Files[0].DocumentID)
+	}
+
+	tree := HashTree{SchemaVersion: SchemaVersionV4}
+	tree.Docs = []*BlobDoc{docWithID("ccc"), docWithID("aaa")}
+	if _, err := tree.IndexReader(); err != nil {
+		t.Fatal(err)
+	}
+	if tree.Docs[0].DocumentID != "ccc" {
+		t.Errorf("IndexReader reordered t.Docs: %s first", tree.Docs[0].DocumentID)
+	}
+}
+
 func TestCreateRootIndex(t *testing.T) {
 	tree := HashTree{
 		SchemaVersion: SchemaVersionV4,
