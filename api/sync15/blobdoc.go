@@ -134,9 +134,12 @@ func (d *BlobDoc) IndexReaderWithSchema(schema string) (io.Reader, error) {
 		schema = writeSchemaVersion()
 	}
 
-	// The cloud rejects unsorted indexes ("invalid doc schema"), so keep the
-	// entries ordered by name. HashEntries() used to sort as a side effect of
-	// hashing; the v4 hash no longer goes through it.
+	// Same canonical-order requirement as the root index (see
+	// HashTree.IndexReader). Normally d.Files is already sorted, because
+	// Rehash() -> HashEntries() sorts in place — but AddFile() appends and not
+	// every write path is guaranteed to have rehashed first. Sorting here makes
+	// the emitted body canonical regardless of how we got here; it is in-place
+	// and idempotent, so it cannot disagree with HashEntries' ordering.
 	sort.Slice(d.Files, func(i, j int) bool { return d.Files[i].DocumentID < d.Files[j].DocumentID })
 
 	var w bytes.Buffer
