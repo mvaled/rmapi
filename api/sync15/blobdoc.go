@@ -41,11 +41,39 @@ func NewBlobDoc(name, documentId, colType, parentId string) *BlobDoc {
 }
 
 func (d *BlobDoc) Rehash() error {
+	size := int64(0)
+	for _, f := range d.Files {
+		size += f.Size
+	}
+	d.Size = size
 
-	hash, err := HashEntries(d.Files)
+	schema := writeSchemaVersion()
+
+	// In v3 the document hash is the hash of the concatenated file hashes; in
+	// v4 it is the SHA-256 of the serialized index, the same scheme the root
+	// index uses.
+	if schema == SchemaVersionV3 {
+		hash, err := HashEntries(d.Files)
+		if err != nil {
+			return err
+		}
+		log.Trace.Println("New doc hash: ", hash)
+		d.Hash = hash
+		return nil
+	}
+
+	reader, err := d.IndexReaderWithSchema(schema)
 	if err != nil {
 		return err
 	}
+	indexBytes, err := io.ReadAll(reader)
+	if err != nil {
+		return err
+	}
+	hasher := sha256.New()
+	hasher.Write(indexBytes)
+	hash := hex.EncodeToString(hasher.Sum(nil))
+
 	log.Trace.Println("New doc hash: ", hash)
 	d.Hash = hash
 	return nil
@@ -105,12 +133,35 @@ func (d *BlobDoc) IndexReaderWithSchema(schema string) (io.Reader, error) {
 	}
 
 	if schema == "" {
-		schema = SchemaVersionV3
+		schema = writeSchemaVersion()
 	}
+
+	// The cloud rejects unsorted indexes ("invalid doc schema"), so keep the
+	// entries ordered by name. HashEntries() used to sort as a side effect of
+	// hashing; the v4 hash no longer goes through it.
+	sort.Slice(d.Files, func(i, j int) bool { return d.Files[i].DocumentID < d.Files[j].DocumentID })
 
 	var w bytes.Buffer
 	w.WriteString(schema)
 	w.WriteString("\n")
+
+	// v4 document indexes carry a summary line naming the document, its number
+	// of files and their total size.
+	if schema == SchemaVersionV4 {
+		totalSize := int64(0)
+		for _, f := range d.Files {
+			totalSize += f.Size
+		}
+		w.WriteString("0")
+		w.WriteRune(Delimiter)
+		w.WriteString(d.DocumentID)
+		w.WriteRune(Delimiter)
+		w.WriteString(strconv.Itoa(len(d.Files)))
+		w.WriteRune(Delimiter)
+		w.WriteString(strconv.FormatInt(totalSize, 10))
+		w.WriteString("\n")
+	}
+
 	for _, f := range d.Files {
 		w.WriteString(f.Line())
 		w.WriteString("\n")

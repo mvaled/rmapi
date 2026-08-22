@@ -88,7 +88,8 @@ func TestCreateDocIndex(t *testing.T) {
 		t.Error(err)
 		return
 	}
-	expected := `3
+	expected := `4
+0:someid:1:10
 blah:0:someid:0:10
 `
 	strIndex := string(index)
@@ -96,6 +97,44 @@ blah:0:someid:0:10
 	if strIndex != expected {
 		t.Errorf("index did not match %s", strIndex)
 		return
+	}
+
+	// In v4 the document hash is the sha256 of the serialized index, the same
+	// scheme the root index uses; a v3-style HashEntries hash makes the server
+	// reject the root upload with "invalid root schema".
+	h := sha256.Sum256(index)
+	if doc.Hash != hex.EncodeToString(h[:]) {
+		t.Errorf("doc hash = %s; want sha256(IndexReader) = %s", doc.Hash, hex.EncodeToString(h[:]))
+	}
+}
+
+// TestCreateDocIndexV3 keeps the older format reachable for inspection through
+// an explicit schema argument.
+func TestCreateDocIndexV3(t *testing.T) {
+	doc := &BlobDoc{
+		Entry: Entry{
+			Hash:       "somehash",
+			DocumentID: "someid",
+		},
+	}
+	doc.AddFile(&Entry{
+		Hash:       "blah",
+		DocumentID: "someid",
+		Size:       10,
+	})
+	reader, err := doc.IndexReaderWithSchema(SchemaVersionV3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := `3
+blah:0:someid:0:10
+`
+	if string(index) != expected {
+		t.Errorf("index did not match %s", string(index))
 	}
 }
 
@@ -165,7 +204,7 @@ func TestCreateRootIndex(t *testing.T) {
 	}
 	expected := `4
 0:.:1:0
-e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855:0:someid:1:0
+d096e0298888d39fd379e81049b11f9117cce22bec19b5a9772e9ccb529b42b3:0:someid:1:0
 `
 	strIndex := string(index)
 

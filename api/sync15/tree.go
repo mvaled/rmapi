@@ -150,21 +150,30 @@ func parseIndex(f io.Reader) ([]*Entry, string, error) {
 	return entries, schema, nil
 }
 
+// writeSchemaVersion is the index schema version used for every blob rmapi
+// uploads, both root and document indexes. The reMarkable cloud validates the
+// whole tree when a new root is written, so a v3 document index makes the root
+// upload fail with "invalid root schema" even when the root itself is v4.
+// RMAPI_FORCE_SCHEMA_VERSION overrides it, which is only useful to inspect
+// failure modes against a server that still accepts the older format.
+func writeSchemaVersion() string {
+	if envSchema := os.Getenv("RMAPI_FORCE_SCHEMA_VERSION"); envSchema != "" {
+		log.Info.Printf("forcing schema version to %s via RMAPI_FORCE_SCHEMA_VERSION", envSchema)
+		return envSchema
+	}
+	return SchemaVersionV4
+}
+
 func (t *HashTree) IndexReader() (io.Reader, error) {
 	var w bytes.Buffer
 
-	// t.SchemaVersion records the format read from the server during Mirror().
-	// For writes, always emit v4 root indexes: current servers reject new
+	// t.SchemaVersion records the format read from the server during Mirror(),
+	// but writes always use writeSchemaVersion(): current servers reject new
 	// v3-format root docSchema uploads even when the v3 HashEntries hash
-	// matches the body. Rehash() always SHA-256s the serialized output, so
-	// RMAPI_FORCE_SCHEMA_VERSION=3 changes the body schema but not the hash
-	// algorithm — use it only to inspect failure modes, not as a working mode.
-	schemaVersion := SchemaVersionV4
+	// matches the body.
+	schemaVersion := writeSchemaVersion()
 
-	if envSchema := os.Getenv("RMAPI_FORCE_SCHEMA_VERSION"); envSchema != "" {
-		log.Info.Printf("forcing schema version to %s via RMAPI_FORCE_SCHEMA_VERSION", envSchema)
-		schemaVersion = envSchema
-	}
+	sort.Slice(t.Docs, func(i, j int) bool { return t.Docs[i].DocumentID < t.Docs[j].DocumentID })
 
 	w.WriteString(schemaVersion)
 	w.WriteString("\n")
@@ -193,11 +202,11 @@ func (t *HashTree) IndexReader() (io.Reader, error) {
 }
 
 type HashTree struct {
-	Hash         string
-	Generation   int64
+	Hash          string
+	Generation    int64
 	SchemaVersion string
-	Docs         []*BlobDoc
-	CacheVersion int
+	Docs          []*BlobDoc
+	CacheVersion  int
 }
 
 func (t *HashTree) FindDoc(id string) (*BlobDoc, error) {
