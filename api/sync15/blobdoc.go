@@ -41,11 +41,7 @@ func NewBlobDoc(name, documentId, colType, parentId string) *BlobDoc {
 }
 
 func (d *BlobDoc) Rehash() error {
-	size := int64(0)
-	for _, f := range d.Files {
-		size += f.Size
-	}
-	d.Size = size
+	d.Size = d.totalSize()
 
 	schema := writeSchemaVersion()
 
@@ -66,13 +62,10 @@ func (d *BlobDoc) Rehash() error {
 	if err != nil {
 		return err
 	}
-	indexBytes, err := io.ReadAll(reader)
+	hash, err := hashIndex(reader)
 	if err != nil {
 		return err
 	}
-	hasher := sha256.New()
-	hasher.Write(indexBytes)
-	hash := hex.EncodeToString(hasher.Sum(nil))
 
 	log.Trace.Println("New doc hash: ", hash)
 	d.Hash = hash
@@ -105,13 +98,18 @@ func (d *BlobDoc) MetadataHashAndReader() (hash string, reader io.Reader, err er
 	return
 }
 
-func (d *BlobDoc) AddFile(e *Entry) error {
-	d.Files = append(d.Files, e)
+// totalSize is the size of all the files of the document.
+func (d *BlobDoc) totalSize() int64 {
 	size := int64(0)
 	for _, f := range d.Files {
 		size += f.Size
 	}
-	d.Size = size
+	return size
+}
+
+func (d *BlobDoc) AddFile(e *Entry) error {
+	d.Files = append(d.Files, e)
+	// Rehash() refreshes d.Size from the files.
 	return d.Rehash()
 }
 
@@ -148,18 +146,7 @@ func (d *BlobDoc) IndexReaderWithSchema(schema string) (io.Reader, error) {
 	// v4 document indexes carry a summary line naming the document, its number
 	// of files and their total size.
 	if schema == SchemaVersionV4 {
-		totalSize := int64(0)
-		for _, f := range d.Files {
-			totalSize += f.Size
-		}
-		w.WriteString("0")
-		w.WriteRune(Delimiter)
-		w.WriteString(d.DocumentID)
-		w.WriteRune(Delimiter)
-		w.WriteString(strconv.Itoa(len(d.Files)))
-		w.WriteRune(Delimiter)
-		w.WriteString(strconv.FormatInt(totalSize, 10))
-		w.WriteString("\n")
+		writeV4Header(&w, d.DocumentID, len(d.Files), d.totalSize())
 	}
 
 	for _, f := range d.Files {

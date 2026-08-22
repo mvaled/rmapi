@@ -164,6 +164,30 @@ func writeSchemaVersion() string {
 	return SchemaVersionV4
 }
 
+// writeV4Header writes the summary line a v4 index starts with: the name of the
+// index (the document id, or "." for the root), how many entries follow and
+// their total size.
+func writeV4Header(w *bytes.Buffer, name string, entries int, totalSize int64) {
+	w.WriteString("0")
+	w.WriteRune(Delimiter)
+	w.WriteString(name)
+	w.WriteRune(Delimiter)
+	w.WriteString(strconv.Itoa(entries))
+	w.WriteRune(Delimiter)
+	w.WriteString(strconv.FormatInt(totalSize, 10))
+	w.WriteString("\n")
+}
+
+// hashIndex is the v4 hash of an index, root or document alike: the sha256 of
+// its serialized bytes.
+func hashIndex(r io.Reader) (string, error) {
+	hasher := sha256.New()
+	if _, err := io.Copy(hasher, r); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hasher.Sum(nil)), nil
+}
+
 func (t *HashTree) IndexReader() (io.Reader, error) {
 	var w bytes.Buffer
 
@@ -183,14 +207,7 @@ func (t *HashTree) IndexReader() (io.Reader, error) {
 		for _, d := range t.Docs {
 			totalSize += d.Size
 		}
-		w.WriteString("0")
-		w.WriteRune(Delimiter)
-		w.WriteString(".")
-		w.WriteRune(Delimiter)
-		w.WriteString(strconv.Itoa(len(t.Docs)))
-		w.WriteRune(Delimiter)
-		w.WriteString(strconv.FormatInt(totalSize, 10))
-		w.WriteString("\n")
+		writeV4Header(&w, ".", len(t.Docs), totalSize)
 	}
 
 	for _, d := range t.Docs {
@@ -245,14 +262,10 @@ func (t *HashTree) Rehash() error {
 		return err
 	}
 
-	schemaBytes, err := io.ReadAll(reader)
+	hash, err := hashIndex(reader)
 	if err != nil {
 		return err
 	}
-
-	hasher := sha256.New()
-	hasher.Write(schemaBytes)
-	hash := hex.EncodeToString(hasher.Sum(nil))
 
 	log.Info.Println("New root hash: ", hash)
 	t.Hash = hash
